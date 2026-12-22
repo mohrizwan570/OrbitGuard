@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OrbitGuard, spending guardrail for AI agents on Stellar</title>
+<style>
+  :root { color-scheme: light dark; --accent: #6d4bd8; --ok: #178a4c; --bad: #c0392b; }
+  body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 880px; padding: 32px 20px 64px; line-height: 1.55; }
+  h1 { margin-bottom: 4px; } .sub { opacity: .75; margin-top: 0; }
+  section { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 12px; padding: 20px; margin: 20px 0; }
+  label { display: block; margin: 12px 0 4px; font-weight: 600; }
+  input, select { width: 100%; box-sizing: border-box; padding: 9px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); background: transparent; color: inherit; }
+  button { margin-top: 16px; padding: 10px 18px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 600; cursor: pointer; }
+  .meter { height: 12px; border-radius: 6px; background: color-mix(in srgb, currentColor 15%, transparent); overflow: hidden; }
+  .meter div { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  code { word-break: break-all; } ul { padding-left: 20px; }
+</style>
+</head>
+<body>
+<h1>OrbitGuard</h1>
+<p class="sub">A spending guardrail for AI agents on Stellar. A human sets a capped, expiring allowance for one recipient, asset, and purpose. The funds sit in a Stellar claimable balance: the recipient claims before expiry, the funder reclaims after. The policy engine below is the same compiled module the CLI demo uses.</p>
+
+<section>
+  <h2>Try the policy engine</h2>
+  <p>Allowance: <strong>5 XLM</strong>, purpose <strong>research-api</strong>, one fixed recipient. Try spending 3 XLM twice, the second request is blocked because the cumulative total would pass the cap.</p>
+  <label for="amount">Spend amount (XLM)</label>
+  <input id="amount" type="number" min="0" step="0.5" value="3">
+  <label for="purpose">Purpose</label>
+  <input id="purpose" type="text" value="research-api">
+  <label for="recipient">Recipient</label>
+  <select id="recipient">
+    <option value="allowed">Allowed recipient</option>
+    <option value="other">Some other account</option>
+  </select>
+  <button id="spend" type="button">Request spend</button>
+  <button id="reset" type="button">Reset ledger</button>
+  <p id="result" aria-live="polite"></p>
+  <p>Spent <strong id="spent">0</strong> of 5 XLM, remaining <strong id="remaining">5</strong> XLM.</p>
+  <div class="meter"><div id="bar"></div></div>
+  <h3>Receipts</h3>
+  <ul id="receipts"><li>No spends recorded yet.</li></ul>
+</section>
+
+<section>
+  <h2>Verified on Stellar testnet</h2>
+  <ul>
+    <li>Allowance created, 5 XLM: <a href="https://stellar.expert/explorer/testnet/tx/109efc9376eeb69b6549256231a9a9a185a080b722f5237bfabbec48e6e5bb73"><code>109efc93...e5bb73</code></a>, ledger 6362651.</li>
+    <li>Claimed by recipient: <a href="https://stellar.expert/explorer/testnet/tx/63b6e8a0fdcb4e056955e2daf3c94cb82bb10d39832bf2911b56e5346701a5ef"><code>63b6e8a0...1a5ef</code></a>, ledger 6362652.</li>
+    <li>Reclaimed by funder after expiry, 2 XLM: <a href="https://stellar.expert/explorer/testnet/tx/7000c13044093852bf34bf60923453d1f538e7f8ef493f1bd907578ff2cab192"><code>7000c130...ab192</code></a>, ledger 6363447.</li>
+  </ul>
+  <p>Run it yourself: <code>npm install &amp;&amp; npm test &amp;&amp; npm run build &amp;&amp; npm run demo</code>. Testnet only, Friendbot funded, no secrets printed.</p>
+</section>
+
+<script type="module">
+  import { AllowanceLedger } from "/dist/policy.js";
+
+  const allowedRecipient = "G" + "B".repeat(55);
+  const otherRecipient = "G" + "C".repeat(55);
+  const policy = {
+    agent: "G" + "A".repeat(55),
+    recipient: allowedRecipient,
+    assetCode: "XLM",
+    maxAmount: 5,
+    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    purpose: "research-api",
+  };
+  let ledger = new AllowanceLedger(policy);
+
+  const $ = (id) => document.getElementById(id);
+  function render(message, allowed) {
+    $("spent").textContent = ledger.spent;
+    $("remaining").textContent = ledger.remaining;
+    $("bar").style.width = `${(ledger.spent / policy.maxAmount) * 100}%`;
+    $("receipts").innerHTML = ledger.receipts.length
+      ? ledger.receipts.map((r) => `<li>${r.amount} XLM for ${r.purpose} at ${r.at.toLocaleTimeString()}</li>`).join("")
+      : "<li>No spends recorded yet.</li>";
+    if (message) {
+      $("result").textContent = message;
+      $("result").className = allowed ? "ok" : "bad";
+    }
+  }
+  $("spend").addEventListener("click", () => {
+    const result = ledger.record({
+      recipient: $("recipient").value === "allowed" ? allowedRecipient : otherRecipient,
+      assetCode: "XLM",
+      amount: Number($("amount").value),
+      purpose: $("purpose").value,
+    });
+    render(result.allowed ? "Allowed and recorded." : `Blocked: ${result.reasons.join("; ")}`, result.allowed);
+  });
+  $("reset").addEventListener("click", () => {
+    ledger = new AllowanceLedger(policy);
+    render("Ledger reset.", true);
+  });
+  render();
+</script>
+</body>
+</html>

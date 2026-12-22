@@ -1,0 +1,63 @@
+# OrbitGuard
+
+OrbitGuard is a spending guardrail for AI agents on Stellar. A human creates a capped, expiring allowance for one recipient, asset, and purpose. The allowance is locked as a Stellar claimable balance: the recipient can claim before expiry, and the funder can reclaim after expiry. A policy engine rejects spends outside the cap, recipient, asset, purpose, or expiry before any transaction is built, and a cumulative ledger stops an agent splitting one oversized spend into many under-cap requests.
+
+Who it is for: anyone letting an AI agent pay for APIs, data, or services, who wants a hard budget ceiling and an automatic refund path for unspent funds instead of handing the agent a funded wallet.
+
+## Why Stellar
+
+Stellar claimable balances provide native time predicates, so the first version needs no custom contract custody. The recipient predicate is "before expiry", the funder predicate is "not before expiry", so Stellar itself enforces who can take the funds and when. Testnet Friendbot makes the demo free and reproducible. The roadmap adds Soroban policy contracts, stablecoin assets, and agent-payment receipts.
+
+## Architecture
+
+- `src/policy.ts`: `AllowancePolicy`, `validatePolicy`, `authorizeSpend`, and `AllowanceLedger` (cumulative cap, remaining balance, spend receipts).
+- `src/stellar.ts`: Friendbot funding, claimable-balance allowance creation with Horizon receipt lookup, recipient claim, funder reclaim after expiry, balance existence and native balance reads. Testnet only.
+- `src/demo.ts`: claim lifecycle demo with disposable testnet accounts.
+- `src/demo-reclaim.ts`: reclaim-after-expiry lifecycle demo with a 35 second expiry.
+- `dashboard/index.html` plus `src/dashboard-server.ts`: local dashboard that imports the same compiled policy module as the CLI, so the simulator cannot drift from the real rules.
+- `src/x402.ts`: guard adapter for x402-style agent payment requirements. It checks scheme, network, amount format, recipient, asset, resource, expiry, and the cumulative cap before the agent signs anything.
+- `test/policy.test.ts` and `test/x402.test.ts`: policy, authorization, cumulative-ledger, expiry-boundary, and x402 payment-guard tests.
+
+## How to run
+
+```bash
+npm install
+npm test
+npm run build
+npm run demo
+```
+
+That one command sequence is the demo. It funds disposable funder and recipient accounts with Friendbot, shows a blocked over-cap spend, an allowed spend, and a blocked split spend, then creates a 5 XLM claimable-balance allowance on Stellar testnet and has the recipient claim it. It prints transaction hashes, the balance ID, explorer links, and balances before and after the claim. No mainnet funds or secrets are used or printed, and no environment variables are needed.
+
+Two more entry points, after `npm run build`:
+
+```bash
+npm run demo:reclaim   # 2 XLM allowance, 35s expiry, funder reclaims it
+npm run dashboard      # http://localhost:4173, policy simulator and proof links
+```
+
+## Verified testnet runs, 21 Dec 2026
+
+Claim lifecycle:
+
+- Allowance created: tx `109efc9376eeb69b6549256231a9a9a185a080b722f5237bfabbec48e6e5bb73`, ledger 6362651, balance ID `000000002a4722477ffd0b0db4f4deee743c2bb9292cc5cda6875d9cf67509b4ea76c675`.
+- Allowance claimed by recipient: tx `63b6e8a0fdcb4e056955e2daf3c94cb82bb10d39832bf2911b56e5346701a5ef`, ledger 6362652.
+- Recipient balance moved 10000.0000000 to 10004.9999900 XLM (5 XLM minus the claim fee).
+
+Reclaim lifecycle:
+
+- Allowance created, 2 XLM, 35 second expiry: tx `f6dcc4f6ae8b3296d72762d3ebb48d172f522f2cffde7d0c763215a67e40dae0`, ledger 6363438, balance ID `000000000d4fe75a79e49de1260ae25618ac5c4dd5cd3ab4cc091c833db07eccce345929`.
+- Reclaimed by funder after expiry: tx `7000c13044093852bf34bf60923453d1f538e7f8ef493f1bd907578ff2cab192`, ledger 6363447.
+- Funder balance moved 9997.9999900 to 9999.9999800 XLM (2 XLM back minus the reclaim fee), recipient balance unchanged, and the claimable balance no longer exists on Horizon.
+
+Earlier foundation run, 20 Dec 2026: tx `a2c2e0aae841392fdd2e3b936236c2913f81854d2796b723f6b7bb8a8a996b6a`, ledger 6350087.
+
+11 tests passing, TypeScript build passing, dashboard served locally and checked over HTTP.
+
+## Status and limits
+
+Working today: policy validation, single and cumulative spend authorization, an x402-style payment-requirement guard, testnet allowance creation, recipient claim, funder reclaim after expiry, receipts, demo CLIs, and a local dashboard. Not yet: full x402 settlement, stablecoin assets, Soroban onchain policy enforcement, a hosted dashboard, or wallet signing in the browser. The policy engine currently runs offchain before transaction building; the claimable balance enforces recipient and expiry onchain.
+
+## License
+
+MIT, see `LICENSE`.

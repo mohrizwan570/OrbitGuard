@@ -16,7 +16,8 @@ Stellar claimable balances provide native time predicates, so the first version 
 - `src/demo-reclaim.ts`: reclaim-after-expiry lifecycle demo with a 35 second expiry.
 - `dashboard/index.html` plus `src/dashboard-server.ts`: local dashboard that imports the same compiled policy module as the CLI, so the simulator cannot drift from the real rules.
 - `src/x402.ts`: guard adapter for x402-style agent payment requirements. It checks scheme, network, amount format, recipient, asset, resource, expiry, and the cumulative cap before the agent signs anything.
-- `test/policy.test.ts` and `test/x402.test.ts`: policy, authorization, cumulative-ledger, expiry-boundary, and x402 payment-guard tests.
+- `src/guard-api.ts` plus `src/guard-server.ts`: local HTTP sidecar an agent calls before paying. A human registers an allowance, the agent asks for a dry-run decision or records a payment against the cumulative cap, and the human audits spent, remaining, and receipts. It holds no keys and signs nothing.
+- `test/policy.test.ts`, `test/x402.test.ts`, and `test/guard-api.test.ts`: policy, authorization, cumulative-ledger, expiry-boundary, x402 payment-guard, and guard API tests.
 
 ## How to run
 
@@ -29,12 +30,15 @@ npm run demo
 
 That one command sequence is the demo. It funds disposable funder and recipient accounts with Friendbot, shows a blocked over-cap spend, an allowed spend, and a blocked split spend, then creates a 5 XLM claimable-balance allowance on Stellar testnet and has the recipient claim it. It prints transaction hashes, the balance ID, explorer links, and balances before and after the claim. No mainnet funds or secrets are used or printed, and no environment variables are needed.
 
-Two more entry points, after `npm run build`:
+More entry points, after `npm run build`:
 
 ```bash
 npm run demo:reclaim   # 2 XLM allowance, 35s expiry, funder reclaims it
 npm run dashboard      # http://localhost:4173, policy simulator and proof links
+npm run guard          # http://localhost:4174, agent guard API
 ```
+
+Guard API flow: `POST /allowances` registers a human-set allowance and returns its id, `POST /allowances/:id/authorize` dry-runs an x402-style payment requirement, `POST /allowances/:id/record` authorizes and books it against the cumulative cap, and `GET /allowances/:id` returns spent, remaining, and receipts. Denied payments return HTTP 403 with the reasons. State is in memory, so restarting the sidecar clears allowances.
 
 ## Verified testnet runs, 21 Dec 2026
 
@@ -52,11 +56,11 @@ Reclaim lifecycle:
 
 Earlier foundation run, 20 Dec 2026: tx `a2c2e0aae841392fdd2e3b936236c2913f81854d2796b723f6b7bb8a8a996b6a`, ledger 6350087.
 
-11 tests passing, TypeScript build passing, dashboard served locally and checked over HTTP.
+14 tests passing, TypeScript build passing, dashboard and guard API served locally and checked over HTTP. Guard API verified 23 Dec 2026: allowance registered with 5 XLM remaining, a 2.5 XLM payment recorded, and a further 3 XLM payment denied with HTTP 403 for exceeding the cumulative cap.
 
 ## Status and limits
 
-Working today: policy validation, single and cumulative spend authorization, an x402-style payment-requirement guard, testnet allowance creation, recipient claim, funder reclaim after expiry, receipts, demo CLIs, and a local dashboard. Not yet: full x402 settlement, stablecoin assets, Soroban onchain policy enforcement, a hosted dashboard, or wallet signing in the browser. The policy engine currently runs offchain before transaction building; the claimable balance enforces recipient and expiry onchain.
+Working today: policy validation, single and cumulative spend authorization, an x402-style payment-requirement guard, a local HTTP guard API for agents, testnet allowance creation, recipient claim, funder reclaim after expiry, receipts, demo CLIs, and a local dashboard. Not yet: full x402 settlement, stablecoin assets, Soroban onchain policy enforcement, persistent guard API state, a hosted dashboard, or wallet signing in the browser. The policy engine currently runs offchain before transaction building; the claimable balance enforces recipient and expiry onchain.
 
 ## License
 

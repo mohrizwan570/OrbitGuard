@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Server } from "node:http";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createGuardServer } from "../src/guard-api.js";
 
 const agent = "G" + "A".repeat(55);
@@ -86,6 +89,77 @@ describe("OrbitGuard guard API", () => {
 
     const missing = await post("/allowances/nope/authorize", requirement("1"));
     expect(missing.status).toBe(404);
+  });
+
+  it("persists spent and receipts across a restart, so the cap cannot reset", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "orbitguard-test-"));
+    const stateFile = join(dir, "state.json");
+    const start = async () => {
+      const instance = createGuardServer({ stateFile });
+      await new Promise<void>((resolve) => instance.listen(0, resolve));
+      const address = instance.address();
+      if (!address || typeof address === "string") throw new Error("no test port");
+      return { instance, url: `http://127.0.0.1:${address.port}` };
+    };
+    const postTo = async (url: string, path: string, body: unknown) => {
+      const response = await fetch(`${url}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, json: (await response.json()) as Record<string, unknown> };
+    };
+    try {
+      const first = await start();
+      const created = await postTo(first.url, "/allowances", {
+        agent,
+        recipient,
+        assetCode: "XLM",
+        maxAmount: 5,
+        expiresAt,
+        purpose: "research-api",
+      });
+      const id = created.json.id as string;
+      const recorded = await postTo(first.url, `/allowances/${id}/record`, requirement("2.5"));
+      expect(recorded.json.remaining).toBe(2.5);
+      await new Promise<void>((resolve) => first.instance.close(() => resolve()));
+
+      const second = await start();
+      const view = (await (await fetch(`${second.url}/allowances/${id}`)).json()) as Record<string, unknown>;
+      expect(view.spent).toBe(2.5);
+      expect(view.remaining).toBe(2.5);
+      expect(view.receipts).toHaveLength(1);
+      const overCap = await postTo(second.url, `/allowances/${id}/record`, requirement("3"));
+      expect(overCap.status).toBe(403);
+      await new Promise<void>((resolve) => second.instance.close(() => resolve()));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed on a corrupt state file instead of resetting spent", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orbitguard-test-"));
+    const stateFile = join(dir, "state.json");
+    try {
+      writeFileSync(stateFile, "{ not json");
+      expect(() => createGuardServer({ stateFile })).toThrow();
+      writeFileSync(
+        stateFile,
+        JSON.stringify({
+          version: 1,
+          allowances: [
+            {
+              id: "tampered",
+              policy: { agent, recipient, assetCode: "XLM", maxAmount: 5, expiresAt, purpose: "research-api" },
+              receipts: [{ amount: 99, purpose: "research-api", at: new Date().toISOString() }],
+            },
+          ],
+        }),
+      );
+      expect(() => createGuardServer({ stateFile })).toThrow("persisted receipts exceed the allowance cap");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("answers health checks", async () => {

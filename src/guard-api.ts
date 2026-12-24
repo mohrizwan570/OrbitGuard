@@ -1,5 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { AllowanceLedger, validatePolicy, type AllowancePolicy } from "./policy.js";
 import { authorizePayment, recordPayment, type PaymentRequirement } from "./x402.js";
 
@@ -14,8 +16,11 @@ import { authorizePayment, recordPayment, type PaymentRequirement } from "./x402
  * remaining, and receipts so the human can audit what the agent did.
  *
  * The API holds no keys and signs nothing. Settlement stays with the
- * claimable-balance allowance in stellar.ts. State is in memory, which
- * fits a local sidecar next to one agent; restart clears allowances.
+ * claimable-balance allowance in stellar.ts. State is in memory by
+ * default; pass a state file (ORBITGUARD_STATE_FILE in guard-server.ts)
+ * to persist allowances and receipts across restarts, so restarting the
+ * sidecar cannot reset the cumulative cap. A corrupt state file fails
+ * closed at startup instead of starting from zero spent.
  */
 
 const MAX_BODY_BYTES = 16_384;
@@ -23,6 +28,10 @@ const MAX_BODY_BYTES = 16_384;
 interface AllowanceState {
   id: string;
   ledger: AllowanceLedger;
+}
+
+export interface GuardServerOptions {
+  stateFile?: string;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -103,8 +112,82 @@ function allowanceView(state: AllowanceState) {
   };
 }
 
-export function createGuardServer(): Server {
+function loadState(stateFile: string): Map<string, AllowanceState> {
   const allowances = new Map<string, AllowanceState>();
+  if (!existsSync(stateFile)) return allowances;
+  const parsed: unknown = JSON.parse(readFileSync(stateFile, "utf8"));
+  if (!isRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.allowances)) {
+    throw new Error(`guard state file ${stateFile} has an unsupported format`);
+  }
+  for (const entry of parsed.allowances) {
+    if (!isRecord(entry) || typeof entry.id !== "string" || !entry.id || !isRecord(entry.policy)) {
+      throw new Error(`guard state file ${stateFile} contains an invalid allowance`);
+    }
+    if (allowances.has(entry.id)) {
+      throw new Error(`guard state file ${stateFile} contains a duplicate allowance id`);
+    }
+    const expiresAt = new Date(String(entry.policy.expiresAt ?? ""));
+    const policy: AllowancePolicy = {
+      agent: String(entry.policy.agent ?? ""),
+      recipient: String(entry.policy.recipient ?? ""),
+      assetCode: String(entry.policy.assetCode ?? ""),
+      maxAmount: Number(entry.policy.maxAmount),
+      expiresAt,
+      purpose: String(entry.policy.purpose ?? ""),
+    };
+    // An allowance may already be expired when the sidecar restarts. Keep it
+    // for audit, so validate the shape against the epoch, not against now.
+    // authorizeSpend still rejects new spends after expiry.
+    const errors = validatePolicy(policy, new Date(0));
+    if (Number.isNaN(expiresAt.getTime()) || errors.length) {
+      throw new Error(`guard state file ${stateFile} contains an invalid policy: ${errors.join(", ")}`);
+    }
+    if (!Array.isArray(entry.receipts)) {
+      throw new Error(`guard state file ${stateFile} contains invalid receipts`);
+    }
+    const receipts = entry.receipts.map((receipt) => {
+      if (!isRecord(receipt)) throw new Error(`guard state file ${stateFile} contains an invalid receipt`);
+      return {
+        amount: Number(receipt.amount),
+        purpose: String(receipt.purpose ?? ""),
+        at: new Date(String(receipt.at ?? "")),
+      };
+    });
+    allowances.set(entry.id, { id: entry.id, ledger: AllowanceLedger.fromReceipts(policy, receipts) });
+  }
+  return allowances;
+}
+
+function saveState(stateFile: string, allowances: Map<string, AllowanceState>): void {
+  const body = {
+    version: 1,
+    allowances: [...allowances.values()].map((state) => {
+      const view = allowanceView(state);
+      return {
+        id: view.id,
+        policy: {
+          agent: view.agent,
+          recipient: view.recipient,
+          assetCode: view.assetCode,
+          maxAmount: view.maxAmount,
+          expiresAt: view.expiresAt,
+          purpose: view.purpose,
+        },
+        receipts: view.receipts,
+      };
+    }),
+  };
+  mkdirSync(dirname(stateFile), { recursive: true });
+  const tmpFile = `${stateFile}.tmp`;
+  writeFileSync(tmpFile, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600 });
+  renameSync(tmpFile, stateFile);
+}
+
+export function createGuardServer(options: GuardServerOptions = {}): Server {
+  const allowances = options.stateFile ? loadState(options.stateFile) : new Map<string, AllowanceState>();
+  const persist = () => {
+    if (options.stateFile) saveState(options.stateFile, allowances);
+  };
 
   return createServer(async (req, res) => {
     try {
@@ -124,6 +207,7 @@ export function createGuardServer(): Server {
         }
         const state: AllowanceState = { id: randomUUID(), ledger: new AllowanceLedger(policy) };
         allowances.set(state.id, state);
+        persist();
         sendJson(res, 201, allowanceView(state));
         return;
       }
@@ -148,6 +232,7 @@ export function createGuardServer(): Server {
             parts[2] === "record"
               ? recordPayment(state.ledger, requirement)
               : authorizePayment(state.ledger, requirement);
+          if (parts[2] === "record" && decision.allowed) persist();
           sendJson(res, decision.allowed ? 200 : 403, {
             ...decision,
             spent: state.ledger.spent,

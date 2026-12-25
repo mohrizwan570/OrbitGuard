@@ -12,8 +12,11 @@ import { authorizePayment, recordPayment, type PaymentRequirement } from "./x402
  * the agent sends the x402-style payment requirement it received to
  * POST /allowances/:id/authorize for a dry-run decision, or to
  * POST /allowances/:id/record to authorize and book it against the
- * cumulative cap in one step. GET /allowances/:id returns spent,
- * remaining, and receipts so the human can audit what the agent did.
+ * cumulative cap in one step. GET /allowances and GET /allowances/:id
+ * return spent, remaining, and receipts so the human can audit what the
+ * agent did. POST /allowances/:id/revoke is the human kill switch: it
+ * blocks every later authorize and record, survives restarts when state
+ * is persisted, and cannot be undone through the API.
  *
  * The API holds no keys and signs nothing. Settlement stays with the
  * claimable-balance allowance in stellar.ts. State is in memory by
@@ -28,6 +31,7 @@ const MAX_BODY_BYTES = 16_384;
 interface AllowanceState {
   id: string;
   ledger: AllowanceLedger;
+  revokedAt?: Date;
 }
 
 export interface GuardServerOptions {
@@ -102,6 +106,8 @@ function allowanceView(state: AllowanceState) {
     maxAmount: policy.maxAmount,
     expiresAt: policy.expiresAt.toISOString(),
     purpose: policy.purpose,
+    status: state.revokedAt ? "revoked" : "active",
+    revokedAt: state.revokedAt ? state.revokedAt.toISOString() : null,
     spent: state.ledger.spent,
     remaining: state.ledger.remaining,
     receipts: state.ledger.receipts.map((r) => ({
@@ -153,7 +159,18 @@ function loadState(stateFile: string): Map<string, AllowanceState> {
         at: new Date(String(receipt.at ?? "")),
       };
     });
-    allowances.set(entry.id, { id: entry.id, ledger: AllowanceLedger.fromReceipts(policy, receipts) });
+    let revokedAt: Date | undefined;
+    if (entry.revokedAt !== undefined && entry.revokedAt !== null) {
+      revokedAt = new Date(String(entry.revokedAt));
+      if (Number.isNaN(revokedAt.getTime())) {
+        throw new Error(`guard state file ${stateFile} contains an invalid revokedAt`);
+      }
+    }
+    allowances.set(entry.id, {
+      id: entry.id,
+      ledger: AllowanceLedger.fromReceipts(policy, receipts),
+      revokedAt,
+    });
   }
   return allowances;
 }
@@ -173,6 +190,7 @@ function saveState(stateFile: string, allowances: Map<string, AllowanceState>): 
           expiresAt: view.expiresAt,
           purpose: view.purpose,
         },
+        revokedAt: view.revokedAt,
         receipts: view.receipts,
       };
     }),
@@ -199,6 +217,11 @@ export function createGuardServer(options: GuardServerOptions = {}): Server {
         return;
       }
 
+      if (req.method === "GET" && url.pathname === "/allowances") {
+        sendJson(res, 200, { allowances: [...allowances.values()].map(allowanceView) });
+        return;
+      }
+
       if (req.method === "POST" && url.pathname === "/allowances") {
         const { policy, errors } = parsePolicy(await readJson(req));
         if (!policy) {
@@ -222,10 +245,28 @@ export function createGuardServer(options: GuardServerOptions = {}): Server {
           sendJson(res, 200, allowanceView(state));
           return;
         }
+        if (req.method === "POST" && parts[2] === "revoke" && parts.length === 3) {
+          await readJson(req).catch(() => ({}));
+          if (!state.revokedAt) {
+            state.revokedAt = new Date();
+            persist();
+          }
+          sendJson(res, 200, allowanceView(state));
+          return;
+        }
         if (req.method === "POST" && (parts[2] === "authorize" || parts[2] === "record")) {
           const { requirement, errors } = parseRequirement(await readJson(req));
           if (!requirement) {
             sendJson(res, 400, { allowed: false, reasons: errors });
+            return;
+          }
+          if (state.revokedAt) {
+            sendJson(res, 403, {
+              allowed: false,
+              reasons: ["allowance has been revoked by the human owner"],
+              spent: state.ledger.spent,
+              remaining: state.ledger.remaining,
+            });
             return;
           }
           const decision =

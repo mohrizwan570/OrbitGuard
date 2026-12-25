@@ -38,7 +38,7 @@ npm run dashboard      # http://localhost:4173, policy simulator and proof links
 npm run guard          # http://localhost:4174, agent guard API
 ```
 
-Guard API flow: `POST /allowances` registers a human-set allowance and returns its id, `POST /allowances/:id/authorize` dry-runs an x402-style payment requirement, `POST /allowances/:id/record` authorizes and books it against the cumulative cap, and `GET /allowances/:id` returns spent, remaining, and receipts. Denied payments return HTTP 403 with the reasons. State is in memory by default. Set `ORBITGUARD_STATE_FILE` to a local path to persist allowances and receipts across restarts, so restarting the sidecar cannot reset the cumulative cap, for example `ORBITGUARD_STATE_FILE=./orbitguard-state.json npm run guard`. A corrupt or tampered state file fails closed at startup instead of starting from zero spent.
+Guard API flow: `POST /allowances` registers a human-set allowance and returns its id, `POST /allowances/:id/authorize` dry-runs an x402-style payment requirement, `POST /allowances/:id/record` authorizes and books it against the cumulative cap, and `GET /allowances` lists every allowance for audit, `GET /allowances/:id` returns spent, remaining, and receipts, and `POST /allowances/:id/revoke` is the human kill switch: every later authorize or record is denied with HTTP 403, revoking again is idempotent, and there is no un-revoke route. Denied payments return HTTP 403 with the reasons. State is in memory by default. Set `ORBITGUARD_STATE_FILE` to a local path to persist allowances, receipts, and revocations across restarts, so restarting the sidecar cannot reset the cumulative cap or revive a revoked allowance, for example `ORBITGUARD_STATE_FILE=./orbitguard-state.json npm run guard`. A corrupt or tampered state file fails closed at startup instead of starting from zero spent.
 
 ## Verified testnet runs, 21 Dec 2026
 
@@ -56,11 +56,11 @@ Reclaim lifecycle:
 
 Earlier foundation run, 20 Dec 2026: tx `a2c2e0aae841392fdd2e3b936236c2913f81854d2796b723f6b7bb8a8a996b6a`, ledger 6350087.
 
-16 tests passing, TypeScript build passing, dashboard and guard API served locally and checked over HTTP. Guard API verified 23 Dec 2026: allowance registered with 5 XLM remaining, a 2.5 XLM payment recorded, and a further 3 XLM payment denied with HTTP 403 for exceeding the cumulative cap. Persistent guard state verified 24 Dec 2026: after a sidecar restart the same allowance still showed 2.5 XLM spent and 2.5 XLM remaining, and the over-cap payment was still denied.
+18 tests passing, TypeScript build passing, dashboard and guard API served locally and checked over HTTP. Guard API verified 23 Dec 2026: allowance registered with 5 XLM remaining, a 2.5 XLM payment recorded, and a further 3 XLM payment denied with HTTP 403 for exceeding the cumulative cap. Persistent guard state verified 24 Dec 2026: after a sidecar restart the same allowance still showed 2.5 XLM spent and 2.5 XLM remaining, and the over-cap payment was still denied. Revoke kill switch verified 25 Dec 2026: after revoking, record and authorize returned HTTP 403, and the allowance was still revoked with its spent total intact after a sidecar restart.
 
 ## Status and limits
 
-Working today: policy validation, single and cumulative spend authorization, an x402-style payment-requirement guard, a local HTTP guard API for agents with optional persistent state, testnet allowance creation, recipient claim, funder reclaim after expiry, receipts, demo CLIs, and a local dashboard. Not yet: full x402 settlement, stablecoin assets, Soroban onchain policy enforcement, a hosted dashboard, or wallet signing in the browser. The policy engine currently runs offchain before transaction building; the claimable balance enforces recipient and expiry onchain.
+Working today: policy validation, single and cumulative spend authorization, an x402-style payment-requirement guard, a local HTTP guard API for agents with optional persistent state and a human revoke kill switch, testnet allowance creation, recipient claim, funder reclaim after expiry, receipts, demo CLIs, and a local dashboard. Not yet: full x402 settlement, stablecoin assets, Soroban onchain policy enforcement, a hosted dashboard, or wallet signing in the browser. The policy engine currently runs offchain before transaction building; the claimable balance enforces recipient and expiry onchain.
 
 ## License
 

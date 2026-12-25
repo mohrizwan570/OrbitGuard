@@ -162,6 +162,88 @@ describe("OrbitGuard guard API", () => {
     }
   });
 
+
+  it("revoke is a human kill switch: later spends are denied and listing shows it", async () => {
+    const created = await post("/allowances", {
+      agent,
+      recipient,
+      assetCode: "XLM",
+      maxAmount: 5,
+      expiresAt,
+      purpose: "research-api",
+    });
+    const id = created.json.id as string;
+    expect(created.json.status).toBe("active");
+    expect((await post(`/allowances/${id}/record`, requirement("1"))).status).toBe(200);
+
+    const revoked = await post(`/allowances/${id}/revoke`, {});
+    expect(revoked.status).toBe(200);
+    expect(revoked.json.status).toBe("revoked");
+    expect(revoked.json.revokedAt).toBeTruthy();
+    expect(revoked.json.spent).toBe(1);
+
+    // Idempotent: revoking again keeps the original timestamp.
+    const again = await post(`/allowances/${id}/revoke`, {});
+    expect(again.json.revokedAt).toBe(revoked.json.revokedAt);
+
+    for (const route of ["authorize", "record"]) {
+      const denied = await post(`/allowances/${id}/${route}`, requirement("1"));
+      expect(denied.status).toBe(403);
+      expect(denied.json.reasons).toContain("allowance has been revoked by the human owner");
+      expect(denied.json.spent).toBe(1);
+    }
+
+    const list = (await (await fetch(`${base}/allowances`)).json()) as {
+      allowances: Array<Record<string, unknown>>;
+    };
+    const mine = list.allowances.find((a) => a.id === id);
+    expect(mine?.status).toBe("revoked");
+    expect(mine?.remaining).toBe(4);
+  });
+
+  it("a revoked allowance stays revoked across a restart", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "orbitguard-test-"));
+    const stateFile = join(dir, "state.json");
+    const start = async () => {
+      const instance = createGuardServer({ stateFile });
+      await new Promise<void>((resolve) => instance.listen(0, resolve));
+      const address = instance.address();
+      if (!address || typeof address === "string") throw new Error("no test port");
+      return { instance, url: `http://127.0.0.1:${address.port}` };
+    };
+    const postTo = async (url: string, path: string, body: unknown) => {
+      const response = await fetch(`${url}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, json: (await response.json()) as Record<string, unknown> };
+    };
+    try {
+      const first = await start();
+      const created = await postTo(first.url, "/allowances", {
+        agent,
+        recipient,
+        assetCode: "XLM",
+        maxAmount: 5,
+        expiresAt,
+        purpose: "research-api",
+      });
+      const id = created.json.id as string;
+      expect((await postTo(first.url, `/allowances/${id}/revoke`, {})).json.status).toBe("revoked");
+      await new Promise<void>((resolve) => first.instance.close(() => resolve()));
+
+      const second = await start();
+      const view = (await (await fetch(`${second.url}/allowances/${id}`)).json()) as Record<string, unknown>;
+      expect(view.status).toBe("revoked");
+      const denied = await postTo(second.url, `/allowances/${id}/record`, requirement("1"));
+      expect(denied.status).toBe(403);
+      await new Promise<void>((resolve) => second.instance.close(() => resolve()));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("answers health checks", async () => {
     const health = (await (await fetch(`${base}/health`)).json()) as Record<string, unknown>;
     expect(health).toEqual({ ok: true, service: "orbitguard", network: "stellar-testnet" });

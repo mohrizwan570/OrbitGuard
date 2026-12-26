@@ -1,6 +1,6 @@
 # OrbitGuard
 
-OrbitGuard is a spending guardrail for AI agents on Stellar. A human creates a capped, expiring allowance for one recipient, asset, and purpose. The allowance is locked as a Stellar claimable balance: the recipient can claim before expiry, and the funder can reclaim after expiry. A policy engine rejects spends outside the cap, recipient, asset, purpose, or expiry before any transaction is built, and a cumulative ledger stops an agent splitting one oversized spend into many under-cap requests.
+OrbitGuard is a spending guardrail for AI agents on Stellar. A human creates a capped, expiring allowance for one recipient, asset, and purpose. The allowance is locked as a Stellar claimable balance: the recipient can claim before expiry, and the funder can reclaim after expiry. A policy engine rejects spends outside the cap, recipient, asset, purpose, or expiry before any transaction is built, a cumulative ledger stops an agent splitting one oversized spend into many under-cap requests, and an optional per-payment limit (`maxPerPayment`) stops one payment from draining the whole allowance at once.
 
 Who it is for: anyone letting an AI agent pay for APIs, data, or services, who wants a hard budget ceiling and an automatic refund path for unspent funds instead of handing the agent a funded wallet.
 
@@ -56,11 +56,11 @@ Reclaim lifecycle:
 
 Earlier foundation run, 20 Dec 2026: tx `a2c2e0aae841392fdd2e3b936236c2913f81854d2796b723f6b7bb8a8a996b6a`, ledger 6350087.
 
-18 tests passing, TypeScript build passing, dashboard and guard API served locally and checked over HTTP. Guard API verified 23 Dec 2026: allowance registered with 5 XLM remaining, a 2.5 XLM payment recorded, and a further 3 XLM payment denied with HTTP 403 for exceeding the cumulative cap. Persistent guard state verified 24 Dec 2026: after a sidecar restart the same allowance still showed 2.5 XLM spent and 2.5 XLM remaining, and the over-cap payment was still denied. Revoke kill switch verified 25 Dec 2026: after revoking, record and authorize returned HTTP 403, and the allowance was still revoked with its spent total intact after a sidecar restart.
+21 tests passing, TypeScript build passing, dashboard and guard API served locally and checked over HTTP. Guard API verified 23 Dec 2026: allowance registered with 5 XLM remaining, a 2.5 XLM payment recorded, and a further 3 XLM payment denied with HTTP 403 for exceeding the cumulative cap. Persistent guard state verified 24 Dec 2026: after a sidecar restart the same allowance still showed 2.5 XLM spent and 2.5 XLM remaining, and the over-cap payment was still denied. Revoke kill switch verified 25 Dec 2026: after revoking, record and authorize returned HTTP 403, and the allowance was still revoked with its spent total intact after a sidecar restart. Per-payment limit verified 26 Dec 2026: with a 5 XLM cap and a 2 XLM per-payment limit, a 3 XLM payment was denied with HTTP 403, a 2 XLM payment recorded, and the limit still applied after a sidecar restart.
 
 ## Status and limits
 
-Working today: policy validation, single and cumulative spend authorization, an x402-style payment-requirement guard, a local HTTP guard API for agents with optional persistent state and a human revoke kill switch, testnet allowance creation, recipient claim, funder reclaim after expiry, receipts, demo CLIs, and a local dashboard. Not yet: full x402 settlement, stablecoin assets, Soroban onchain policy enforcement, a hosted dashboard, or wallet signing in the browser. The policy engine currently runs offchain before transaction building; the claimable balance enforces recipient and expiry onchain.
+Working today: policy validation, single and cumulative spend authorization, an x402-style payment-requirement guard, a local HTTP guard API for agents with optional persistent state, a human revoke kill switch, and an optional per-payment limit, testnet allowance creation, recipient claim, funder reclaim after expiry, receipts, demo CLIs, and a local dashboard. Not yet: full x402 settlement, stablecoin assets, Soroban onchain policy enforcement, a hosted dashboard, or wallet signing in the browser. The policy engine currently runs offchain before transaction building; the claimable balance enforces recipient and expiry onchain.
 
 ## License
 

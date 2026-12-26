@@ -67,6 +67,7 @@ function parsePolicy(body: unknown): { policy?: AllowancePolicy; errors: string[
     recipient: String(body.recipient ?? ""),
     assetCode: String(body.assetCode ?? ""),
     maxAmount: Number(body.maxAmount),
+    ...(body.maxPerPayment !== undefined && body.maxPerPayment !== null ? { maxPerPayment: Number(body.maxPerPayment) } : {}),
     expiresAt,
     purpose: String(body.purpose ?? ""),
   };
@@ -104,6 +105,7 @@ function allowanceView(state: AllowanceState) {
     recipient: policy.recipient,
     assetCode: policy.assetCode,
     maxAmount: policy.maxAmount,
+    maxPerPayment: policy.maxPerPayment ?? null,
     expiresAt: policy.expiresAt.toISOString(),
     purpose: policy.purpose,
     status: state.revokedAt ? "revoked" : "active",
@@ -138,6 +140,7 @@ function loadState(stateFile: string): Map<string, AllowanceState> {
       recipient: String(entry.policy.recipient ?? ""),
       assetCode: String(entry.policy.assetCode ?? ""),
       maxAmount: Number(entry.policy.maxAmount),
+      ...(entry.policy.maxPerPayment !== undefined && entry.policy.maxPerPayment !== null ? { maxPerPayment: Number(entry.policy.maxPerPayment) } : {}),
       expiresAt,
       purpose: String(entry.policy.purpose ?? ""),
     };
@@ -187,6 +190,7 @@ function saveState(stateFile: string, allowances: Map<string, AllowanceState>): 
           recipient: view.recipient,
           assetCode: view.assetCode,
           maxAmount: view.maxAmount,
+          maxPerPayment: view.maxPerPayment,
           expiresAt: view.expiresAt,
           purpose: view.purpose,
         },

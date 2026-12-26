@@ -244,6 +244,21 @@ describe("OrbitGuard guard API", () => {
     }
   });
 
+  it("enforces an optional per-payment limit below the total cap", async () => {
+    const created = await post("/allowances", {
+      agent, recipient, assetCode: "XLM", maxAmount: 5, maxPerPayment: 2, expiresAt, purpose: "research-api",
+    });
+    expect(created.status).toBe(201);
+    expect(created.json.maxPerPayment).toBe(2);
+    const id = created.json.id as string;
+    const tooBig = await post(`/allowances/${id}/record`, requirement("3"));
+    expect(tooBig.status).toBe(403);
+    expect(tooBig.json.reasons).toContain("amount exceeds the per-payment limit");
+    const ok = await post(`/allowances/${id}/record`, requirement("2"));
+    expect(ok.status).toBe(200);
+    expect(ok.json.remaining).toBe(3);
+  });
+
   it("answers health checks", async () => {
     const health = (await (await fetch(`${base}/health`)).json()) as Record<string, unknown>;
     expect(health).toEqual({ ok: true, service: "orbitguard", network: "stellar-testnet" });

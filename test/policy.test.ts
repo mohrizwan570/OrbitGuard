@@ -66,3 +66,21 @@ describe("OrbitGuard expiry boundary", () => {
     expect(result.reasons).toContain("expiry must be in the future");
   });
 });
+
+describe("OrbitGuard per-payment limit", () => {
+  const limited: AllowancePolicy = { ...policy, maxPerPayment: 2 };
+  const spend = (amount: number) => ({ recipient: policy.recipient, assetCode: "XLM", amount, purpose: "research-api", now: new Date("2026-12-20T00:00:00Z") });
+
+  it("blocks one payment above the per-payment limit even under the total cap", () => {
+    const result = authorizeSpend(limited, spend(3));
+    expect(result.allowed).toBe(false);
+    expect(result.reasons).toContain("amount exceeds the per-payment limit");
+    expect(authorizeSpend(limited, spend(2)).allowed).toBe(true);
+  });
+
+  it("rejects a per-payment limit above the cap or non-positive", () => {
+    const now = new Date("2026-12-20T00:00:00Z");
+    expect(validatePolicy({ ...policy, maxPerPayment: 6 }, now)).toContain("max per payment must be positive and no more than the allowance cap");
+    expect(validatePolicy({ ...policy, maxPerPayment: 0 }, now)).toContain("max per payment must be positive and no more than the allowance cap");
+  });
+});

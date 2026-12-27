@@ -14,6 +14,8 @@ Stellar claimable balances provide native time predicates, so the first version 
 - `src/stellar.ts`: Friendbot funding, claimable-balance allowance creation with Horizon receipt lookup, recipient claim, funder reclaim after expiry, balance existence and native balance reads. Testnet only.
 - `src/demo.ts`: claim lifecycle demo with disposable testnet accounts.
 - `src/demo-reclaim.ts`: reclaim-after-expiry lifecycle demo with a 35 second expiry.
+- `src/demo-guard.ts`: one-command guard API demo, cap, per-payment limit, and revoke decisions over localhost HTTP.
+- `docs/SUBMISSION.md`: hackathon submission text, run instructions, and verified testnet proof in one page.
 - `dashboard/index.html` plus `src/dashboard-server.ts`: local dashboard that imports the same compiled policy module as the CLI, so the simulator cannot drift from the real rules.
 - `src/x402.ts`: guard adapter for x402-style agent payment requirements. It checks scheme, network, amount format, recipient, asset, resource, expiry, and the cumulative cap before the agent signs anything.
 - `src/guard-api.ts` plus `src/guard-server.ts`: local HTTP sidecar an agent calls before paying. A human registers an allowance, the agent asks for a dry-run decision or records a payment against the cumulative cap, and the human audits spent, remaining, and receipts. It holds no keys and signs nothing.
@@ -34,6 +36,7 @@ More entry points, after `npm run build`:
 
 ```bash
 npm run demo:reclaim   # 2 XLM allowance, 35s expiry, funder reclaims it
+npm run demo:guard     # guard API decisions in one command, localhost only
 npm run dashboard      # http://localhost:4173, policy simulator and proof links
 npm run guard          # http://localhost:4174, agent guard API
 ```
@@ -54,9 +57,11 @@ Reclaim lifecycle:
 - Reclaimed by funder after expiry: tx `7000c13044093852bf34bf60923453d1f538e7f8ef493f1bd907578ff2cab192`, ledger 6363447.
 - Funder balance moved 9997.9999900 to 9999.9999800 XLM (2 XLM back minus the reclaim fee), recipient balance unchanged, and the claimable balance no longer exists on Horizon.
 
+Latest claim lifecycle re-run, 27 Dec 2026: allowance tx `21188672e24f2b3a6c476629bc6d8768a70e008dbcfdd144f6fadc5a8f2c593b` (ledger 6467116), claim tx `7760552ed2e770fd685bab36dbaad1f4c414b07c23ae4650be5776887a01984d` (ledger 6467117), recipient balance 10000.0000000 to 10004.9999900 XLM, both verified successful on Horizon testnet.
+
 Earlier foundation run, 20 Dec 2026: tx `a2c2e0aae841392fdd2e3b936236c2913f81854d2796b723f6b7bb8a8a996b6a`, ledger 6350087.
 
-21 tests passing, TypeScript build passing, dashboard and guard API served locally and checked over HTTP. Guard API verified 23 Dec 2026: allowance registered with 5 XLM remaining, a 2.5 XLM payment recorded, and a further 3 XLM payment denied with HTTP 403 for exceeding the cumulative cap. Persistent guard state verified 24 Dec 2026: after a sidecar restart the same allowance still showed 2.5 XLM spent and 2.5 XLM remaining, and the over-cap payment was still denied. Revoke kill switch verified 25 Dec 2026: after revoking, record and authorize returned HTTP 403, and the allowance was still revoked with its spent total intact after a sidecar restart. Per-payment limit verified 26 Dec 2026: with a 5 XLM cap and a 2 XLM per-payment limit, a 3 XLM payment was denied with HTTP 403, a 2 XLM payment recorded, and the limit still applied after a sidecar restart.
+21 tests passing, TypeScript build passing, dashboard and guard API served locally and checked over HTTP. Guard API verified 23 Dec 2026: allowance registered with 5 XLM remaining, a 2.5 XLM payment recorded, and a further 3 XLM payment denied with HTTP 403 for exceeding the cumulative cap. Persistent guard state verified 24 Dec 2026: after a sidecar restart the same allowance still showed 2.5 XLM spent and 2.5 XLM remaining, and the over-cap payment was still denied. Revoke kill switch verified 25 Dec 2026: after revoking, record and authorize returned HTTP 403, and the allowance was still revoked with its spent total intact after a sidecar restart. Per-payment limit verified 26 Dec 2026: with a 5 XLM cap and a 2 XLM per-payment limit, a 3 XLM payment was denied with HTTP 403, a 2 XLM payment recorded, and the limit still applied after a sidecar restart. Guard demo verified 27 Dec 2026: `npm run demo:guard` walks registration, allowed payments, per-payment and cumulative-cap denials, and the revoke kill switch in one command.
 
 ## Status and limits
 

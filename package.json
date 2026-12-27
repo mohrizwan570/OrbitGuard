@@ -11,7 +11,9 @@
     "build": "tsc -p tsconfig.json",
     "demo": "node dist/demo.js",
     "demo:reclaim": "node dist/demo-reclaim.js",
-    "dashboard": "node dist/dashboard-server.js"
+    "dashboard": "node dist/dashboard-server.js",
+    "guard": "node dist/guard-server.js",
+    "demo:guard": "node dist/demo-guard.js"
   },
   "keywords": [
     "stellar",
